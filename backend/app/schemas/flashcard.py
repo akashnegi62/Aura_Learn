@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, List
+from datetime import datetime
 
 class FlashcardBase(BaseModel):
     question: str
@@ -21,4 +22,18 @@ class FlashcardGenerateRequest(BaseModel):
     num_cards: int = 10
 
 class FlashcardListResponse(BaseModel):
+    deck_id: Optional[str] = None
+    deck_title: Optional[str] = None
     flashcards: List[FlashcardResponse]
+
+
+class FlashcardDeckResponse(BaseModel):
+    id: str
+    document_id: str
+    title: str
+    created_at: Optional[datetime] = None
+    flashcards: List[FlashcardResponse]
+
+
+class FlashcardDeckListResponse(BaseModel):
+    decks: List[FlashcardDeckResponse]

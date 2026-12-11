@@ -1,46 +1,153 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Loader from '@/components/ui/Loader';
+import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import { useUserStore } from '@/store/useUserStore';
 import './Flashcards.css';
 
 interface Flashcard {
   id: string;
+  document_id?: string;
   question: string;
   answer: string;
   explanation?: string;
   topic?: string;
 }
 
-export default function FlashcardsPage() {
-  const [cards, setCards] = useState<Flashcard[]>([]);
+interface FlashcardDeck {
+  id: string;
+  document_id: string;
+  title: string;
+  created_at?: string;
+  flashcards: Flashcard[];
+}
+
+function FlashcardsContent() {
+  const [decks, setDecks] = useState<FlashcardDeck[]>([]);
+  const [activeDeck, setActiveDeck] = useState<FlashcardDeck | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
 
-  const { user, anonymousFlashcards } = useUserStore();
+  const { user, isLoading: isUserLoading, anonymousDecks, anonymousFlashcards } = useUserStore();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const deckId = searchParams.get('deckId');
 
   useEffect(() => {
-    async function fetchCards() {
+    if (isUserLoading) return;
+
+    async function fetchDecks() {
+      setLoading(true);
       if (!user) {
-        setCards((anonymousFlashcards as unknown as Flashcard[]) || []);
+        const localDecks: FlashcardDeck[] =
+          anonymousDecks.length > 0
+            ? (anonymousDecks as unknown as FlashcardDeck[])
+            : anonymousFlashcards && anonymousFlashcards.length > 0
+              ? [
+                  {
+                    id: 'anonymous-deck',
+                    document_id: 'anonymous-deck',
+                    title: 'Study Deck',
+                    flashcards: anonymousFlashcards as unknown as Flashcard[],
+                  },
+                ]
+              : [];
+        setDecks(localDecks);
         setLoading(false);
         return;
       }
       try {
-        const res = await api.get('/flashcards');
-        setCards(res.data.flashcards || []);
+        const res = await api.get('/flashcards/decks');
+        setDecks(res.data.decks || []);
       } catch (err) {
-        console.error("Failed to fetch flashcards", err);
+        console.error("Failed to fetch flashcard decks", err);
       } finally {
         setLoading(false);
       }
     }
-    fetchCards();
-  }, [user, anonymousFlashcards]);
+    fetchDecks();
+  }, [user, isUserLoading, anonymousDecks, anonymousFlashcards]);
+
+  useEffect(() => {
+    if (loading) return;
+    if (!deckId) {
+      setActiveDeck(null);
+      return;
+    }
+    const targetDeck = decks.find((d) => d.id === deckId || d.document_id === deckId);
+    if (targetDeck) {
+      setActiveDeck((prev) => {
+        if (prev?.id === targetDeck.id) return prev;
+        setCurrentIndex(0);
+        setIsFlipped(false);
+        return targetDeck;
+      });
+    }
+  }, [loading, deckId, decks]);
+
+  const openDeck = (deck: FlashcardDeck) => {
+    setActiveDeck(deck);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    router.push(`/flashcards?deckId=${encodeURIComponent(deck.id)}`);
+  };
+
+  const handleBackToDecks = () => {
+    setActiveDeck(null);
+    router.push('/flashcards');
+  };
+
+  if (loading) return <div className="center-page"><Loader text="Loading your decks..." /></div>;
+
+  if (decks.length === 0) {
+    return (
+      <div className="center-page text-center animate-fade-in">
+        <h2 className="text-heading-lg">No Decks Yet</h2>
+        <p className="text-body-lg text-secondary mt-12 mb-20">Upload a document to generate your first deck.</p>
+        <Button onClick={() => router.push('/upload')}>Start Composing</Button>
+      </div>
+    );
+  }
+
+  // DECKS LIST VIEW
+  if (!activeDeck) {
+    return (
+      <div className="decks-page animate-fade-in">
+        <header className="page-header text-center">
+          <h1 className="text-heading-lg">Decks</h1>
+        </header>
+
+        <div className="deck-list">
+          {decks.map((deck, i) => (
+            <Card key={deck.id} variant="neutral" className="deck-list-item">
+              <div>
+                <h3 className="text-heading-sm">{deck.title || `Deck ${i + 1}`}</h3>
+                <p className="text-secondary mt-8">{deck.flashcards.length} cards</p>
+              </div>
+              <Button variant="ghost" onClick={() => openDeck(deck)}>Study</Button>
+            </Card>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const cards = activeDeck.flashcards;
+
+  if (cards.length === 0) {
+    return (
+      <div className="center-page text-center animate-fade-in">
+        <h2 className="text-heading-lg">Empty Deck</h2>
+        <p className="text-body-lg text-secondary mt-12 mb-20">This deck has no flashcards.</p>
+        <Button onClick={handleBackToDecks}>Back to Decks</Button>
+      </div>
+    );
+  }
 
   const handleNext = () => {
     setIsFlipped(false);
@@ -56,30 +163,23 @@ export default function FlashcardsPage() {
     }, 150);
   };
 
-  if (loading) return <div className="center-page"><Loader text="Loading your deck..." /></div>;
-
-  if (cards.length === 0) {
-    return (
-      <div className="center-page text-center animate-fade-in">
-        <h2 className="text-heading-lg">Empty Deck</h2>
-        <p className="text-body-lg text-secondary mt-12 mb-20">Upload a document to generate your first deck.</p>
-        <Button onClick={() => window.location.href = '/upload'}>Start Composing</Button>
-      </div>
-    );
-  }
-
   const currentCard = cards[currentIndex];
 
+  // ACTIVE DECK STUDY VIEW
   return (
     <div className="flashcards-page animate-fade-in">
       <header className="page-header text-center">
-        <h1 className="text-heading-lg">Flashcards</h1>
-        <p className="text-secondary mt-12">{cards.length} cards remaining</p>
+        <div className="deck-header-actions">
+          <Button variant="ghost" onClick={handleBackToDecks}>
+            Back to Decks
+          </Button>
+        </div>
+        <h1 className="text-heading-lg">{activeDeck.title}</h1>
+        <p className="text-secondary mt-12">{cards.length} cards in deck</p>
       </header>
 
       <div className="deck-container">
-        
-        <div 
+        <div
           className={`flashcard-3d-wrapper ${isFlipped ? 'flipped' : ''}`}
           onClick={() => setIsFlipped(!isFlipped)}
         >
@@ -112,5 +212,13 @@ export default function FlashcardsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function FlashcardsPage() {
+  return (
+    <Suspense fallback={<div className="center-page"><Loader text="Loading your decks..." /></div>}>
+      <FlashcardsContent />
+    </Suspense>
   );
 }

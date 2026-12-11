@@ -56,7 +56,11 @@ async def generate_flashcards_api(
     for c in saved_cards:
         await db.refresh(c)
         
-    return {"flashcards": saved_cards}
+    return {
+        "deck_id": document.id,
+        "deck_title": document.filename,
+        "flashcards": saved_cards,
+    }
 
 @router.post("/quiz", response_model=QuizResponse)
 async def generate_quiz_api(

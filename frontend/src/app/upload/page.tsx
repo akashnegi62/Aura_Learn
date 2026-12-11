@@ -17,7 +17,7 @@ export default function UploadPage() {
   const [generateMode, setGenerateMode] = useState<'flashcards' | 'quiz'>('flashcards');
   const [difficulty, setDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { user, setAnonymousQuiz, setAnonymousFlashcards } = useUserStore();
+  const { user, setAnonymousQuiz, addAnonymousDeck } = useUserStore();
   const router = useRouter();
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -90,12 +90,22 @@ export default function UploadPage() {
     try {
       if (generateMode === 'flashcards') {
         const res = await api.post('/generate/flashcards', { document_id: documentId, num_cards: 10 });
-        if (!user) setAnonymousFlashcards(res.data.flashcards);
-        router.push('/flashcards');
+        const deckId = res.data.deck_id || documentId;
+        const deckTitle = res.data.deck_title || file?.name || 'Study Deck';
+        if (!user) {
+          addAnonymousDeck({
+            id: deckId,
+            document_id: deckId,
+            title: deckTitle,
+            created_at: new Date().toISOString(),
+            flashcards: res.data.flashcards || [],
+          });
+        }
+        router.push(`/flashcards?deckId=${encodeURIComponent(deckId)}`);
       } else {
         const res = await api.post('/generate/quiz', { document_id: documentId, difficulty, num_questions: 10 });
         if (!user) setAnonymousQuiz(res.data);
-        router.push('/quizzes');
+        router.push(`/quizzes?quizId=${encodeURIComponent(res.data.id)}`);
       }
     } catch (err) {
       console.error("Generation failed", err);
