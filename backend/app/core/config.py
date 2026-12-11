@@ -15,7 +15,9 @@ class Settings(BaseSettings):
     
     # AI APIs
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-4-neon"
     GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
 
     # Supabase
     SUPABASE_URL: str = ""
