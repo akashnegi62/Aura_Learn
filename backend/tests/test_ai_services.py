@@ -83,6 +83,62 @@ class _AsyncPager:
 
 
 class AIServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_orchestrator_uses_groq_first_and_skips_gemini_on_success(self):
+        groq_mock = AsyncMock(
+            return_value=json.dumps(
+                {
+                    "flashcards": [
+                        {
+                            "question": "What is ATP?",
+                            "answer": "Cellular energy currency",
+                            "explanation": "Stores energy in phosphate bonds.",
+                            "topic": "Biology",
+                        }
+                    ]
+                }
+            )
+        )
+        gemini_mock = AsyncMock()
+
+        with (
+            patch.object(ai_service, "generate_with_groq", groq_mock),
+            patch.object(ai_service, "generate_with_gemini", gemini_mock),
+        ):
+            cards = await ai_service.generate_flashcards("ATP drives cell work.", 1)
+
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0].question, "What is ATP?")
+        groq_mock.assert_awaited_once()
+        gemini_mock.assert_not_awaited()
+
+    async def test_orchestrator_falls_back_to_gemini_when_groq_fails(self):
+        groq_mock = AsyncMock(side_effect=RuntimeError("Groq unavailable"))
+        gemini_mock = AsyncMock(
+            return_value=json.dumps(
+                [
+                    {
+                        "question": "Which organelle produces ATP?",
+                        "options": ["Mitochondria", "Ribosome", "Golgi", "Lysosome"],
+                        "answer": "Mitochondria",
+                        "explanation": "Oxidative phosphorylation occurs there.",
+                    }
+                ]
+            )
+        )
+
+        with (
+            patch.object(ai_service, "generate_with_groq", groq_mock),
+            patch.object(ai_service, "generate_with_gemini", gemini_mock),
+        ):
+            questions = await ai_service.generate_quiz(
+                "Mitochondria produce ATP.", DifficultyEnum.easy, 1
+            )
+
+        self.assertEqual(len(questions), 1)
+        self.assertEqual(questions[0].answer, "Mitochondria")
+        groq_mock.assert_awaited_once()
+        gemini_mock.assert_awaited_once()
+
     async def test_gemini_uses_configured_google_model(self):
         calls = []
 
@@ -107,13 +163,12 @@ class AIServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch.object(gemini_service, "_get_client", return_value=fake_client):
-            cards = await ai_service.generate_flashcards("ATP drives cell work.", 1)
+            raw = await gemini_service.generate_with_gemini("flashcards sys", "ATP")
 
-        self.assertEqual(len(cards), 1)
-        self.assertEqual(cards[0].question, "What is ATP?")
+        self.assertIn("What is ATP?", raw)
         self.assertEqual(calls[0][0], gemini_service.settings.GEMINI_MODEL)
         self.assertEqual(calls[0][2].response_mime_type, "application/json")
-        self.assertIn("flashcards", calls[0][2].system_instruction.lower())
+        self.assertEqual(calls[0][2].system_instruction, "flashcards sys")
 
     async def test_gemini_falls_back_on_404_and_discovers_active_model(self):
         attempted = []
@@ -122,18 +177,7 @@ class AIServiceTests(unittest.IsolatedAsyncioTestCase):
             attempted.append(model)
             if model != "gemini-4-flash-live":
                 raise _make_gemini_404(model)
-            return py_types.SimpleNamespace(
-                text=json.dumps(
-                    [
-                        {
-                            "question": "Which organelle produces ATP?",
-                            "options": ["Mitochondria", "Ribosome", "Golgi", "Lysosome"],
-                            "answer": "Mitochondria",
-                            "explanation": "Oxidative phosphorylation occurs there.",
-                        }
-                    ]
-                )
-            )
+            return py_types.SimpleNamespace(text=json.dumps([{"ok": True}]))
 
         listed_models = [
             py_types.SimpleNamespace(
@@ -153,12 +197,9 @@ class AIServiceTests(unittest.IsolatedAsyncioTestCase):
         fake_client.aio.models.list = AsyncMock(return_value=_AsyncPager(listed_models))
 
         with patch.object(gemini_service, "_get_client", return_value=fake_client):
-            questions = await ai_service.generate_quiz(
-                "Mitochondria produce ATP.", DifficultyEnum.easy, 1
-            )
+            raw = await gemini_service.generate_with_gemini("sys", "usr")
 
-        self.assertEqual(len(questions), 1)
-        self.assertEqual(questions[0].answer, "Mitochondria")
+        self.assertEqual(json.loads(raw), [{"ok": True}])
         self.assertEqual(attempted[-1], "gemini-4-flash-live")
         self.assertNotIn("gemini-embedding-001", attempted)
 
@@ -183,18 +224,7 @@ class AIServiceTests(unittest.IsolatedAsyncioTestCase):
             attempted.append(model)
             if model == "gemini-4-hydrogen":
                 raise _make_gemini_429(model)
-            return py_types.SimpleNamespace(
-                text=json.dumps(
-                    [
-                        {
-                            "question": "What is DNA?",
-                            "answer": "Genetic blueprint",
-                            "explanation": "Stores hereditary info.",
-                            "topic": "Biology",
-                        }
-                    ]
-                )
-            )
+            return py_types.SimpleNamespace(text=json.dumps([{"question": "DNA?"}]))
 
         fake_client = MagicMock()
         fake_client.aio.models.generate_content = AsyncMock(
@@ -202,9 +232,9 @@ class AIServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch.object(gemini_service, "_get_client", return_value=fake_client):
-            cards = await ai_service.generate_flashcards("DNA stores info.", 1)
+            raw = await gemini_service.generate_with_gemini("sys", "DNA stores info.")
 
-        self.assertEqual(len(cards), 1)
+        self.assertIn("DNA?", raw)
         self.assertEqual(attempted, ["gemini-4-hydrogen", "gemini-3.5-flash-lite"])
 
     async def test_groq_falls_back_on_404_and_discovers_active_model(self):
