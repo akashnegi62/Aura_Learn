@@ -43,6 +43,19 @@ def _make_gemini_403() -> ClientError:
     )
 
 
+def _make_gemini_429(model_name: str) -> ClientError:
+    return ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "message": f"Quota exceeded for model {model_name} on Free Tier (limit: 0)",
+                "status": "RESOURCE_EXHAUSTED",
+            }
+        },
+    )
+
+
 def _make_groq_404(model_name: str) -> NotFoundError:
     request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
     response = httpx.Response(404, request=request)
@@ -162,6 +175,37 @@ class AIServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(fake_client.aio.models.generate_content.await_count, 1)
         fake_client.aio.models.list.assert_not_awaited()
+
+    async def test_gemini_falls_back_on_429_quota_exceeded(self):
+        attempted = []
+
+        async def fake_generate_content(*, model, contents, config):
+            attempted.append(model)
+            if model == "gemini-4-hydrogen":
+                raise _make_gemini_429(model)
+            return py_types.SimpleNamespace(
+                text=json.dumps(
+                    [
+                        {
+                            "question": "What is DNA?",
+                            "answer": "Genetic blueprint",
+                            "explanation": "Stores hereditary info.",
+                            "topic": "Biology",
+                        }
+                    ]
+                )
+            )
+
+        fake_client = MagicMock()
+        fake_client.aio.models.generate_content = AsyncMock(
+            side_effect=fake_generate_content
+        )
+
+        with patch.object(gemini_service, "_get_client", return_value=fake_client):
+            cards = await ai_service.generate_flashcards("DNA stores info.", 1)
+
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(attempted, ["gemini-4-hydrogen", "gemini-3.5-flash-lite"])
 
     async def test_groq_falls_back_on_404_and_discovers_active_model(self):
         attempted = []

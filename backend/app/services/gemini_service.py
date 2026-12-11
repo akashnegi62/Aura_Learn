@@ -6,9 +6,9 @@ from app.core.config import settings
 from app.services.llm_utils import dedupe_models, extract_json, run_with_model_fallback
 
 DEFAULT_GEMINI_MODELS = (
-    "gemini-4-neon",
     "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
     "gemini-2.5-flash",
 )
 
@@ -39,7 +39,8 @@ def _get_client() -> genai.Client:
 
 def _is_model_unavailable_error(err: Exception) -> bool:
     if isinstance(err, APIError):
-        if err.code == 404 or (err.status or "").upper() == "NOT_FOUND":
+        status = (err.status or "").upper()
+        if err.code in (404, 429) or status in ("NOT_FOUND", "RESOURCE_EXHAUSTED"):
             return True
         msg = (err.message or str(err)).lower()
         return any(
@@ -66,7 +67,7 @@ async def _discover_gemini_models(
         actions = [a.lower() for a in (model.supported_actions or [])]
         if actions and "generatecontent" not in actions:
             continue
-        if any(tok in lowered for tok in ("neon", "flash", "lite", "hydrogen")):
+        if any(tok in lowered for tok in ("hydrogen", "flash-lite", "flash", "lite")):
             preferred.append(name)
         else:
             other.append(name)

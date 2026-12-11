@@ -1,4 +1,4 @@
-from groq import AsyncGroq, BadRequestError, NotFoundError
+from groq import AsyncGroq, BadRequestError, NotFoundError, RateLimitError
 
 from app.core.config import settings
 from app.services.llm_utils import dedupe_models, extract_json, run_with_model_fallback
@@ -25,7 +25,7 @@ def _get_client() -> AsyncGroq:
 
 
 def _is_model_unavailable_error(err: Exception) -> bool:
-    if isinstance(err, NotFoundError):
+    if isinstance(err, (NotFoundError, RateLimitError)):
         return True
     if isinstance(err, BadRequestError):
         msg = str(err).lower()
